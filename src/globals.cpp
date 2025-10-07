@@ -1,14 +1,10 @@
-//globals.cpp
-#ifndef GLOBALS_H
-#define GLOBALS_H
+#include "globals.h"
 
-#include <Arduino.h>
+// единственные определения переменных
+volatile float currentCentralTemp = NAN;
+volatile float currentSetpoint = NAN;
+String lastCommand = "";
+String lastSource = "?";
 
-extern volatile float currentCentralTemp;   // последнее прочитанное центральное значение
-extern volatile float currentSetpoint;      // последняя уставка (как известно из STM или как установил пользователь)
-extern String lastCommand;                  // для UI — последняя отправленная / прочитанная команда (человекочитаемо)
-
-
-String lastSource = "?"; // Источник последней команды WEB или BUT
-
-#endif
+// Маркер последней отправленной ESP команды (без CR/LF), очищается после распознавания эха
+String lastSentCommand = "";

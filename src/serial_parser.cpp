@@ -1,19 +1,15 @@
-// serial_parser.cpp
 #include "serial_parser.h"
 #include "globals.h"
 #include "log.h"
-#include "web_server.h"   
+#include "web_server.h"
+#include "config.h"
+
 #include <Arduino.h>
 
 static HardwareSerial *serialPort = nullptr;
 static String lineBuf = "";
 
-void serialParserBegin(HardwareSerial &hwSerial, unsigned long baud) {
-  serialPort = &hwSerial;
-  serialPort->begin(baud);
-  lineBuf.reserve(180);
-}
-
+// парсер чисел (как было)
 static bool tryParseFloatsFromLine(const String &line, float floats[], int maxF, int &found) {
   found = 0;
   String s = line;
@@ -39,30 +35,31 @@ static bool tryParseFloatsFromLine(const String &line, float floats[], int maxF,
   return (found > 0);
 }
 
+void serialParserBegin(HardwareSerial &hwSerial, unsigned long baud) {
+  serialPort = &hwSerial;
+  serialPort->begin(baud);
+  lineBuf.reserve(180);
+}
+
 void processLine(const String &ln) {
   String s = ln;
   s.trim();
   if (s.length() == 0) return;
 
-  int len = (int)s.length();
-
-  // 0) Проверяем RESET (обычно приходит отдельной строкой). Строго сравниваем без лишних символов.
+  // 0) RESET
   if (s.equalsIgnoreCase("RESET")) {
-    // добавим в лог и вызовем функцию сброса конфигурации AP
     pushLogLine("[STM32] RESET received - resetting AP config");
     Serial.println("[STM32] RESET received - resetting AP config");
-    // вызов функции в web_server.cpp
     resetAPConfigToDefault();
-    // мы обработали RESET — не парсим дальше
     return;
   }
 
-  // 1) Если строка содержит "T=" (уставка с платы) — обрабатываем и завершаем
+  // 1) Если строка содержит "T=" — от платы (кнопки) или эхо
   int pT = s.indexOf("T=");
   if (pT >= 0) {
     int st = pT + 2;
     String num = "";
-    while (st < len) {
+    while (st < (int)s.length()) {
       char c = s.charAt(st);
       if ((c >= '0' && c <= '9') || c == '.' || c == '-' ) num += c;
       else break;
@@ -70,35 +67,55 @@ void processLine(const String &ln) {
     }
     float t = num.toFloat();
     if (!isnan(t)) {
+      String incoming = String("T=") + String(t, 1); // normalized incoming
+
+      // Если совпадает с последней строкой, которую отправили мы — это эхо: игнорируем один раз
+      if (lastSentCommand.length() > 0 && lastSentCommand == incoming) {
+        // очистим маркер и не будем писать в конфиг
+        lastSentCommand = "";
+        // Но обновим runtime-view переменную, чтоб UI видел текущее значение
+        currentSetpoint = t;
+        return;
+      }
+
+      // Это реальное изменение от платы — записываем в конфиг как кнопочное (BUT)
       currentSetpoint = t;
-      lastCommand = String("T=") + String(t, 1);
-      lastSource = String("BUT");
+      ACHTConfig &cfg = getRuntimeConfig();
+      cfg.setpoint = t;
+      cfg.lastCommand = String("BUT: T=") + String(t, 1);
+      cfg.lastSource = String("BUT");
+      markConfigDirty();
+
+      // Обновляем runtime-ui представление
+      lastCommand = cfg.lastCommand;
+      lastSource = cfg.lastSource;
     }
     return;
   }
 
-  // 2) Если строка содержит "SP:" — это отчёт о текущей уставке от STM.
+  // 2) SP: — ТОЛЬКО отчёт о текущей уставке, не трогаем cfg (это статус)
   int pSP = s.indexOf("SP:");
   if (pSP >= 0) {
     int after = pSP + 3;
     String num = "";
-    while (after < len) {
+    while (after < (int)s.length()) {
       char c = s.charAt(after);
-      if ((c >= '0' && c <= '9') || c == '.' || c == '-' ) num += c;
+      if ((c >= '0' && c <= '9') || c == '.' || c == '-') num += c;
       else if (num.length() > 0) break;
       after++;
     }
     if (num.length() > 0) {
       float sp = num.toFloat();
       if (!isnan(sp)) {
+        // SP — только отображение текущей уставки, не меняем конфиг
         currentSetpoint = sp;
-        lastCommand = String("SP:") + String(sp, 1);
-        lastSource = String("BUT");
+        // не меняем lastCommand/lastSource в cfg
       }
     }
+    // continue — дальше могут быть данные с датчиков
   }
 
-  // 3) Попробуем извлечь числа — нам интересны позиции 4 или 5 (центральный)
+  // 3) Попробуем извлечь числа — центральный датчик
   float arr[16];
   int cnt = 0;
   if (tryParseFloatsFromLine(s, arr, 16, cnt)) {
@@ -108,7 +125,7 @@ void processLine(const String &ln) {
     }
   }
 
-  // 4) Не затираем lastCommand лишними строками (лог уже сохранён).
+  // 4) не затираем lastCommand лишними строками
 }
 
 void serialParserLoop() {
@@ -118,20 +135,13 @@ void serialParserLoop() {
     if (c == '\r') continue;
     if (c == '\n') {
       if (lineBuf.length() > 0) {
-        // логируем raw-строку до обработки (чтобы не потерять её)
         pushLogLine(lineBuf);
-
-        // обрабатываем
         processLine(lineBuf);
-
         lineBuf = "";
       }
     } else {
       if (lineBuf.length() < 400) lineBuf += (char)c;
-      else {
-        // если очень длинная строка — обрезаем последние 200 символов
-        lineBuf = lineBuf.substring(lineBuf.length() - 200);
-      }
+      else lineBuf = lineBuf.substring(lineBuf.length() - 200);
     }
   }
 }

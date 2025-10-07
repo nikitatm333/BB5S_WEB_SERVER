@@ -1,24 +1,18 @@
+//web_server.cpp
 #include "web_server.h"
 #include "globals.h"
 #include "index.h"
 #include "log.h"
 #include "log_page.h"
 #include "graph_page.h"
+#include "config.h"
 
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
-#include <EEPROM.h>
 #include <Arduino.h>
 
 static ESP8266WebServer *srv = nullptr;
 
-#define EEPROM_SIZE 512
-#define EEPROM_MAGIC_ADDR 0
-#define EEPROM_MAGIC 0xA5
-#define EEPROM_SSID_ADDR 1
-#define EEPROM_SSID_LEN 32
-#define EEPROM_PASS_ADDR (EEPROM_SSID_ADDR + EEPROM_SSID_LEN)
-#define EEPROM_PASS_LEN 64
 
 static String escapeJson(const String &s) {
   String out;
@@ -30,51 +24,7 @@ static String escapeJson(const String &s) {
   return out;
 }
 
-static void readStringFromEEPROM(int addr, int len, String &out) {
-  char buf[129];
-  if (len > (int)sizeof(buf)-1) len = sizeof(buf)-1;
-  for (int i = 0; i < len; ++i) {
-    buf[i] = (char)EEPROM.read(addr + i);
-    if (buf[i] == 0) { buf[i] = 0; break; }
-  }
-  buf[len] = 0;
-  out = String(buf);
-}
 
-static bool saveAPConfigToEEPROM(const String &ssid, const String &pass) {
-  if (ssid.length() >= EEPROM_SSID_LEN) return false; // too long
-  if (pass.length() >= EEPROM_PASS_LEN) return false;
-
-  EEPROM.begin(EEPROM_SIZE);
-  EEPROM.write(EEPROM_MAGIC_ADDR, EEPROM_MAGIC);
-
-  // write ssid fixed length, zero-terminated
-  for (int i = 0; i < EEPROM_SSID_LEN; ++i) {
-    char ch = (i < (int)ssid.length()) ? ssid.charAt(i) : 0;
-    EEPROM.write(EEPROM_SSID_ADDR + i, (uint8_t)ch);
-  }
-
-  // write pass
-  for (int i = 0; i < EEPROM_PASS_LEN; ++i) {
-    char ch = (i < (int)pass.length()) ? pass.charAt(i) : 0;
-    EEPROM.write(EEPROM_PASS_ADDR + i, (uint8_t)ch);
-  }
-
-  bool ok = EEPROM.commit();
-  return ok;
-}
-
-static void loadAPConfigFromEEPROM(String &ssid, String &pass) {
-  EEPROM.begin(EEPROM_SIZE);
-  uint8_t magic = EEPROM.read(EEPROM_MAGIC_ADDR);
-  if (magic == EEPROM_MAGIC) {
-    readStringFromEEPROM(EEPROM_SSID_ADDR, EEPROM_SSID_LEN, ssid);
-    readStringFromEEPROM(EEPROM_PASS_ADDR, EEPROM_PASS_LEN, pass);
-  } else {
-    ssid = String();
-    pass = String();
-  }
-}
 
 void handleRoot() {
   srv->send_P(200, "text/html; charset=utf-8", INDEX_PAGE);
@@ -88,10 +38,13 @@ void handleGetMac() {
 }
 
 void handleGetSetpoint() {
-  String j = String("{");
-  j += "\"setpoint\":" + String(currentSetpoint, 1) + ",";
-  j += "\"lastCmd\":\"" + escapeJson(lastCommand) + "\",";
-  j += "\"lastSource\":\"" + escapeJson(lastSource) + "\"";
+  ACHTConfig &cfg = getRuntimeConfig();
+
+  String j = "{";
+  if (!isnan(cfg.setpoint)) j += "\"setpoint\":" + String(cfg.setpoint, 1) + ",";
+  else j += "\"setpoint\":null,";
+  j += "\"lastCmd\":\"" + escapeJson(cfg.lastCommand) + "\",";
+  j += "\"lastSource\":\"" + escapeJson(cfg.lastSource) + "\"";
   j += "}";
   srv->send(200, "application/json", j);
 }
@@ -123,36 +76,44 @@ void handleSetTemp() {
     srv->send(400, "text/plain", "Bad Request");
     return;
   }
-  // Формируем команду без лишних символов
+
+  // Формируем команду для платы и отправляем
   char buf[32];
   snprintf(buf, sizeof(buf), "T=%.1f\n", val);
   Serial.print(buf); // отправляем STM32
 
-  // Обновляем runtime-переменные
+  // Запоминаем строку отправленную ESP (без CR/LF) чтобы распознать одно эхо
+  char sentBuf[16];
+  snprintf(sentBuf, sizeof(sentBuf), "T=%.1f", val);
+  lastSentCommand = String(sentBuf);
+
+  // Обновляем конфиг (источник WEB)
+  ACHTConfig &cfg = getRuntimeConfig();
+  cfg.setpoint = val;
+  cfg.lastCommand = String("WEB: T=") + String(val,1);
+  cfg.lastSource = String("WEB");
+  markConfigDirty();
+
+  // Быстрый UI отклик (runtime)
   currentSetpoint = val;
-
-  // lastCommand — читаемую форму, без CR/LF
-  char shortBuf[16];
-  snprintf(shortBuf, sizeof(shortBuf), "T=%.1f", val);
-  lastCommand = String("ESP: ") + String(shortBuf);
-
-  // NEW: явный маркер источника
-  lastSource = String("WEB");
+  lastCommand = cfg.lastCommand;
+  lastSource = cfg.lastSource;
 
   srv->send(200, "text/plain", "OK");
 }
 
 
+
 // --- New: get current AP config (from EEPROM) ---
 void handleGetConfig() {
-  String ssid, pass;
-  loadAPConfigFromEEPROM(ssid, pass);
+  ACHTConfig &cfg = getRuntimeConfig();
   String s = "{";
-  s += "\"ssid\":\"" + escapeJson(ssid) + "\",";
-  s += "\"pass\":\"" + escapeJson(pass) + "\"";
+  s += "\"ssid\":\"" + escapeJson(cfg.ap_ssid) + "\",";
+  s += "\"pass\":\"" + escapeJson(cfg.ap_pass) + "\"";
   s += "}";
   srv->send(200, "application/json", s);
 }
+
 
 // --- New: set AP config (save to EEPROM, notify STM, then switch SoftAP) ---
 void handleSetConfig() {
@@ -164,29 +125,25 @@ void handleSetConfig() {
     if (srv->hasArg("ssid")) ssid = srv->arg("ssid");
     if (srv->hasArg("pass")) pass = srv->arg("pass");
   }
-  ssid.trim();
-  pass.trim();
+  ssid.trim(); pass.trim();
   if (ssid.length() == 0) {
     srv->send(400, "text/plain", "missing ssid");
     return;
   }
-  // Send response immediately before switching AP (so client sees OK)
+  // reply early
   srv->send(200, "text/plain", "OK");
 
-  // Save to EEPROM
-  bool saved = saveAPConfigToEEPROM(ssid, pass);
-  if (!saved) {
-    // try to notify via UART anyway
-    Serial.printf("[CFG] EEPROM save failed for SSID=%s\n", ssid.c_str());
-  } else {
-    Serial.printf("[CFG] Saved AP config: SSID=%s\n", ssid.c_str());
-  }
+  // update runtime config and schedule save
+  ACHTConfig &cfg = getRuntimeConfig();
+  cfg.ap_ssid = ssid;
+  cfg.ap_pass = pass;
+  markConfigDirty();
 
-  // Send a device-visible notification via UART to STM32 (ensure STM displays it)
+  // notify STM and switch AP
+  Serial.printf("[CFG] New AP SSID=%s\n", ssid.c_str());
   String notice = String("NOTICE: Точка доступа переименована в '") + ssid + String("'. Подключитесь к новой сети и откройте панель управления.\n");
   Serial.print(notice);
 
-  // Now safely switch SoftAP to new settings
   WiFi.softAPdisconnect(true);
   WiFi.softAP(ssid.c_str(), pass.c_str());
   IPAddress ip = WiFi.softAPIP();
@@ -194,7 +151,8 @@ void handleSetConfig() {
 }
 
 
-// вызвать из web_server.cpp (в том же файле, где есть saveAPConfigToEEPROM)
+
+// Сброс конфигурации AP на дефолт (использует LittleFS / runtime config)
 void resetAPConfigToDefault(void)
 {
   // build default SSID from MAC
@@ -205,15 +163,14 @@ void resetAPConfigToDefault(void)
   String ssid = "ACHT_" + macShort;
   String pass = String(""); // empty -> open AP
 
-  // Save to EEPROM
-  bool saved = saveAPConfigToEEPROM(ssid, pass);
-  if (!saved) {
-    pushLogLine("[CFG] EEPROM save FAILED on RESET");
-    Serial.printf("[CFG] EEPROM save FAILED for SSID=%s\n", ssid.c_str());
-  } else {
-    pushLogLine(String("[CFG] AP config reset to ") + ssid);
-    Serial.printf("[CFG] AP config saved: SSID=%s\n", ssid.c_str());
-  }
+  // Обновляем runtime config и помечаем на сохранение
+  ACHTConfig &cfg = getRuntimeConfig();
+  cfg.ap_ssid = ssid;
+  cfg.ap_pass = pass;
+  markConfigDirty(); // отложенная сохранка в LittleFS
+
+  pushLogLine(String("[CFG] AP config reset to ") + ssid);
+  Serial.printf("[CFG] AP config reset to SSID=%s\n", ssid.c_str());
 
   // Notify device/STM (so user sees message on STM UI/log)
   String notice = String("NOTICE: Точка доступа сброшена на '") + ssid + String("'. Подключитесь к новой сети.\n");
@@ -258,6 +215,30 @@ void handleGraphPage() {
 }
 
 
+// Возвращает весь runtime-конфиг в виде JSON
+void handleConfigPage() {
+  ACHTConfig &cfg = getRuntimeConfig();
+
+  String j = "{";
+  j += "\"version\":" + String(cfg.version) + ",";
+  j += "\"ap\":{";
+  j += "\"ssid\":\"" + escapeJson(cfg.ap_ssid) + "\",";
+  j += "\"pass\":\"" + escapeJson(cfg.ap_pass) + "\"";
+  j += "},";
+
+  if (!isnan(cfg.setpoint)) j += "\"setpoint\":" + String(cfg.setpoint, 1) + ",";
+  else j += "\"setpoint\":null,";
+
+  j += "\"lastCommand\":\"" + escapeJson(cfg.lastCommand) + "\",";
+  j += "\"lastSource\":\"" + escapeJson(cfg.lastSource) + "\"";
+  j += "}";
+
+  // Отправляем как application/json — браузер красиво покажет
+  srv->send(200, "application/json; charset=utf-8", j);
+}
+
+
+
 void webServerBegin(ESP8266WebServer &server) {
   srv = &server;
   srv->on("/", handleRoot);
@@ -273,6 +254,7 @@ void webServerBegin(ESP8266WebServer &server) {
 
   srv->on("/graph", HTTP_GET, handleGraphPage);
 
+  srv->on("/config", HTTP_GET, handleConfigPage);
 
 
   srv->on("/get_config", HTTP_GET, handleGetConfig);
@@ -288,5 +270,6 @@ void webServerBegin(ESP8266WebServer &server) {
 void webServerHandleClient(ESP8266WebServer &server) {
   server.handleClient();
 }
+
 
 

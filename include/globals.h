@@ -3,10 +3,13 @@
 
 #include <Arduino.h>
 
+// только объявления (extern) — определения в globals.cpp
 extern volatile float currentCentralTemp;   // последнее прочитанное центральное значение
-extern volatile float currentSetpoint;      // последняя уставка (как известно из STM или как установил пользователь)
-extern String lastCommand;                  // для UI — последняя отправленная / прочитанная команда (человекочитаемо)
+extern volatile float currentSetpoint;      // последнее runtime значение (отображение)
+extern String lastCommand;                  // человекочитаемая команда (UI)
+extern String lastSource;                   // источник последней команды ("WEB" или "BUT")
 
-extern String lastSource; // Источник последней команды WEB или BUT
+// Последняя строка, отправленная ESP (например "T=42.5") — для распознавания одного эха
+extern String lastSentCommand;
 
-#endif
+#endif // GLOBALS_H
