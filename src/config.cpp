@@ -3,10 +3,8 @@
 #include <ArduinoJson.h>
 #include <EEPROM.h>
 
-// путь к файлу
 static const char *CFG_PATH = "/config.json";
 
-// runtime copy
 static ACHTConfig runtimeCfg;
 
 // debounce logic
@@ -16,9 +14,7 @@ static const unsigned long CFG_SAVE_DELAY_MS = 3000; // 3s after last mark
 void configBegin() {
   if (!LittleFS.begin()) {
     Serial.println("[CFG] LittleFS.begin FAILED");
-    // можно попытаться форматировать, но осторожно:
-    // LittleFS.format();
-    // LittleFS.begin();
+
   }
 
   // Try migration from EEPROM if FS config does not exist

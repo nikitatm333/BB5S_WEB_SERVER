@@ -19,7 +19,6 @@ void sendSetpointToSTM(float val) {
   Serial.print(buf);
 
   // Сохраняем маркер последней отправленной строки (без CR/LF),
-  // чтобы парсер мог распознать и один раз проигнорировать эхо.
   char sentBuf[16];
   snprintf(sentBuf, sizeof(sentBuf), "T=%.1f", val);
   lastSentCommand = String(sentBuf);
@@ -45,7 +44,7 @@ void setup() {
   if (cfg.lastCommand.length() > 0) lastCommand = cfg.lastCommand;
   if (cfg.lastSource.length() > 0) lastSource = cfg.lastSource;
 
-  // Формируем SSID (либо из конфига, либо default по MAC)
+  // Формируем SSID (либо из конфига, либо default по macShort)
   String mac = WiFi.macAddress(); // XX:XX:XX:YY:YY:YY
   String macShort = mac;
   macShort.replace(":", "");
@@ -84,7 +83,7 @@ void setup() {
   serialParserBegin(Serial, 115200);
 
 
-  // --- NEW: при старте несколько раз отправляем последнюю уставку из конфига ---
+  // при старте несколько раз отправляем последнюю уставку из конфига (так проще всего)
   // Отправляем только если в конфиге действительно есть корректная уставка (не NaN)
   if (!isnan(cfg.setpoint)) {
     // Обновляем конфиг/UI, чтобы сразу показывало WEB-источник

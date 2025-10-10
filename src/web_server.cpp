@@ -55,10 +55,8 @@ void handleGetTemp() {
   srv->send(200, "application/json", j);
 }
 
-extern HardwareSerial Serial; // from Arduino
+extern HardwareSerial Serial; 
 
-extern HardwareSerial Serial; // уже было
-// убедись, что globals.h подключён и содержит lastSource
 
 void handleSetTemp() {
   if (srv->method() != HTTP_POST) {
@@ -82,7 +80,7 @@ void handleSetTemp() {
   snprintf(buf, sizeof(buf), "T=%.1f\n", val);
   Serial.print(buf); // отправляем STM32
 
-  // Запоминаем строку отправленную ESP (без CR/LF) чтобы распознать одно эхо
+  // Запоминаем строку отправленную ESP (без CR/LF) 
   char sentBuf[16];
   snprintf(sentBuf, sizeof(sentBuf), "T=%.1f", val);
   lastSentCommand = String(sentBuf);
@@ -103,8 +101,6 @@ void handleSetTemp() {
 }
 
 
-
-// --- New: get current AP config (from EEPROM) ---
 void handleGetConfig() {
   ACHTConfig &cfg = getRuntimeConfig();
   String s = "{";
@@ -114,8 +110,6 @@ void handleGetConfig() {
   srv->send(200, "application/json", s);
 }
 
-
-// --- New: set AP config (save to EEPROM, notify STM, then switch SoftAP) ---
 void handleSetConfig() {
   String ssid, pass;
   if (srv->method() == HTTP_POST) {
@@ -130,16 +124,13 @@ void handleSetConfig() {
     srv->send(400, "text/plain", "missing ssid");
     return;
   }
-  // reply early
   srv->send(200, "text/plain", "OK");
 
-  // update runtime config and schedule save
   ACHTConfig &cfg = getRuntimeConfig();
   cfg.ap_ssid = ssid;
   cfg.ap_pass = pass;
   markConfigDirty();
 
-  // notify STM and switch AP
   Serial.printf("[CFG] New AP SSID=%s\n", ssid.c_str());
   String notice = String("NOTICE: Точка доступа переименована в '") + ssid + String("'. Подключитесь к новой сети и откройте панель управления.\n");
   Serial.print(notice);
@@ -233,7 +224,6 @@ void handleConfigPage() {
   j += "\"lastSource\":\"" + escapeJson(cfg.lastSource) + "\"";
   j += "}";
 
-  // Отправляем как application/json — браузер красиво покажет
   srv->send(200, "application/json; charset=utf-8", j);
 }
 
@@ -246,20 +236,14 @@ void webServerBegin(ESP8266WebServer &server) {
   srv->on("/get_setpoint", handleGetSetpoint);
   srv->on("/get_temp", handleGetTemp);
   srv->on("/set_temp", handleSetTemp);
-
-  srv->on("/log", HTTP_GET, handleLogPage);        // <-- журнал
-  srv->on("/uart", HTTP_GET, handleUart);          // <-- возвращает plain text
-  srv->on("/uart_clear", HTTP_POST, handleUartClear); // <-- очистить
-  srv->on("/log_download", HTTP_GET, handleLogDownload); // <-- скачать файл
-
+  srv->on("/log", HTTP_GET, handleLogPage);        
+  srv->on("/uart", HTTP_GET, handleUart);          
+  srv->on("/uart_clear", HTTP_POST, handleUartClear); 
+  srv->on("/log_download", HTTP_GET, handleLogDownload); 
   srv->on("/graph", HTTP_GET, handleGraphPage);
-
   srv->on("/config", HTTP_GET, handleConfigPage);
-
-
   srv->on("/get_config", HTTP_GET, handleGetConfig);
   srv->on("/set_config", HTTP_POST, handleSetConfig);
-
   srv->onNotFound([]() {
     srv->send(404, "text/plain", "Not found");
   });

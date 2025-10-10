@@ -4,6 +4,6 @@
 #include <Arduino.h>
 
 void serialParserBegin(HardwareSerial &hwSerial, unsigned long baud = 115200);
-void serialParserLoop(); // вызвать из loop()
+void serialParserLoop(); 
 
 #endif

@@ -93,7 +93,7 @@ void processLine(const String &ln) {
     return;
   }
 
-  // 2) SP: — ТОЛЬКО отчёт о текущей уставке, не трогаем cfg (это статус)
+  // 2) SP: — ТОЛЬКО отчёт о текущей уставке
   int pSP = s.indexOf("SP:");
   if (pSP >= 0) {
     int after = pSP + 3;
